@@ -4,7 +4,7 @@
 ; Output: installer-out\EpisodeTracker-Setup-<version>.exe
 
 #define MyAppName "EpisodeTracker"
-#define MyAppVersion "1.0.0"
+#define MyAppVersion "1.1.0"
 #define MyAppPublisher "tajtaha"
 #define MyAppURL "https://github.com/tajtaha/EpisodeTracker"
 #define MyAppExeName "EpisodeTracker.exe"
@@ -18,10 +18,12 @@ AppPublisher={#MyAppPublisher}
 AppPublisherURL={#MyAppURL}
 AppSupportURL={#MyAppURL}/issues
 AppUpdatesURL={#MyAppURL}/releases
-VersionInfoVersion=1.0.0.0
-VersionInfoDescription={#MyAppName} setup
+AppComments=Windows 10/11 (64-bit) + PotPlayer only. Companion tracker, not a media player; no other player is supported. The Movies page is a manual watchlist.
+VersionInfoVersion=1.1.0.0
+VersionInfoDescription={#MyAppName} {#MyAppVersion} setup (Windows 10/11 + PotPlayer only)
 VersionInfoProductName={#MyAppName}
 VersionInfoProductVersion={#MyAppVersion}
+InfoBeforeFile=before-install.txt
 DefaultDirName={autopf}\{#MyAppName}
 DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes

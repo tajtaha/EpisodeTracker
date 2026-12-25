@@ -25,8 +25,8 @@ import urllib.request
 from collections import OrderedDict
 from pathlib import Path
 
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QImage, QPixmap
+from PySide6.QtCore import QSize, Qt
+from PySide6.QtGui import QImage, QImageReader, QPixmap
 
 import core
 
@@ -36,7 +36,13 @@ BACKDROP_DIR = ARTWORK_DIR / "backdrops"
 FRAME_DIR = ARTWORK_DIR / "frames"
 MOVIE_POSTER_DIR = ARTWORK_DIR / "movie_posters"
 META_DIR = ARTWORK_DIR / "meta"
-USER_AGENT = "EpisodeTracker/1.0 (personal local media tracker)"
+# Display-sized copies of oversized source artwork (Wikimedia originals can
+# be 2000x3000 or larger). Cards only need ~250-400 px, so decoding the huge
+# source on every first paint is wasted work. Originals stay untouched.
+OPTIMIZED_DIR = ARTWORK_DIR / "optimized"
+OPTIMIZED_MAX_WIDTH = {"movie": 720, "poster": 720, "backdrop": 1920}
+OPTIMIZED_QUALITY = 88
+USER_AGENT = "EpisodeTracker/1.1 (personal local media tracker)"
 
 NETWORK_RETRY_SECONDS = 300
 WIKI_RETRY_SECONDS = 120
@@ -117,17 +123,24 @@ class ArtworkService:
     """Background loader for posters, backdrops and episode frames."""
 
     def __init__(self, notify):
-        for folder in (POSTER_DIR, BACKDROP_DIR, FRAME_DIR, MOVIE_POSTER_DIR, META_DIR):
+        for folder in (POSTER_DIR, BACKDROP_DIR, FRAME_DIR, MOVIE_POSTER_DIR,
+                       META_DIR, OPTIMIZED_DIR):
             folder.mkdir(parents=True, exist_ok=True)
         self.notify = notify
         self.ffmpeg = shutil.which("ffmpeg")
         self._frame_queue = queue.Queue()
         self._net_queue = queue.Queue()
+        self._scale_queue = queue.Queue()
         self._pending = set()
         self._done = set()
         self._lock = threading.Lock()
         self._pixmaps = OrderedDict()
         self._scaled = OrderedDict()
+        self._scale_lock = threading.Lock()
+        self._scale_pending = set()
+        self._scale_failed = set()
+        self._scale_ready = OrderedDict()
+        self._optimize_lock = threading.Lock()
         self._network_down_until = 0.0
         self._wiki_down_until = 0.0
         self._wiki_next_at = 0.0
@@ -144,8 +157,14 @@ class ArtworkService:
             target=self._run, args=(self._frame_queue,), daemon=True)
         self._net_worker = threading.Thread(
             target=self._run, args=(self._net_queue,), daemon=True)
+        self._scale_worker = threading.Thread(
+            target=self._run_scales, daemon=True)
+        self._optimizer_worker = threading.Thread(
+            target=self._optimize_existing, daemon=True)
         self._frame_worker.start()
         self._net_worker.start()
+        self._scale_worker.start()
+        self._optimizer_worker.start()
 
     # ---------- cache keys ----------
 
@@ -174,20 +193,120 @@ class ArtworkService:
             return None
         return folder / f"{digest}.jpg"
 
+    @staticmethod
+    def _optimized_path_for(key):
+        kind, digest = key.split(":", 1)
+        if kind not in OPTIMIZED_MAX_WIDTH:
+            return None
+        return OPTIMIZED_DIR / f"{kind}-{digest}.jpg"
+
     def _available(self, key):
         path = self._path_for(key)
-        return bool(path and path.is_file() and path.stat().st_size >= 1000)
+        try:
+            return bool(path and path.is_file() and path.stat().st_size >= 1000)
+        except OSError:
+            return False
+
+    # ---------- disk optimization ----------
+
+    def _ensure_optimized(self, key):
+        """Create (or reuse) a display-sized copy of oversized cache art."""
+        limit = OPTIMIZED_MAX_WIDTH.get(key.split(":", 1)[0])
+        if not limit:
+            return None
+        source = self._path_for(key)
+        optimized = self._optimized_path_for(key)
+        if source is None or optimized is None or not source.is_file():
+            return None
+        try:
+            if source.stat().st_size < 1000:
+                return None
+            if (optimized.is_file() and optimized.stat().st_size >= 1000
+                    and optimized.stat().st_mtime >= source.stat().st_mtime):
+                return optimized
+        except OSError:
+            return None
+        with self._optimize_lock:
+            try:
+                if (optimized.is_file() and optimized.stat().st_size >= 1000
+                        and optimized.stat().st_mtime >= source.stat().st_mtime):
+                    return optimized
+            except OSError:
+                pass
+            max_height = int(limit * 1.7)
+            reader = QImageReader(str(source))
+            reader.setAutoTransform(True)
+            size = reader.size()
+            if not size.isValid() or size.width() < 1 or size.height() < 1:
+                return None
+            if size.width() <= limit and size.height() <= max_height:
+                return None
+            scale = min(limit / size.width(), max_height / size.height(), 1.0)
+            target = QSize(
+                max(1, int(round(size.width() * scale))),
+                max(1, int(round(size.height() * scale))),
+            )
+            reader.setScaledSize(target)
+            image = reader.read()
+            if image.isNull():
+                return None
+            if image.width() > limit or image.height() > max_height:
+                image = image.scaled(
+                    limit, max_height, Qt.KeepAspectRatio,
+                    Qt.SmoothTransformation)
+            temporary = optimized.with_name(
+                f"{optimized.stem}.{threading.get_ident()}.tmp.jpg")
+            try:
+                if not image.save(str(temporary), "JPG", OPTIMIZED_QUALITY):
+                    temporary.unlink(missing_ok=True)
+                    return None
+                temporary.replace(optimized)
+            except OSError:
+                try:
+                    temporary.unlink(missing_ok=True)
+                except OSError:
+                    pass
+                return None
+            return optimized
+
+    def _optimize_existing(self):
+        """One-time background pass for artwork cached by older versions."""
+        for kind, folder in (("movie", MOVIE_POSTER_DIR),
+                             ("poster", POSTER_DIR),
+                             ("backdrop", BACKDROP_DIR)):
+            try:
+                paths = sorted(folder.glob("*.jpg"))
+            except OSError:
+                continue
+            for path in paths:
+                if not path.is_file():
+                    continue
+                try:
+                    self._ensure_optimized(f"{kind}:{path.stem}")
+                except Exception:  # noqa: BLE001
+                    continue
+
+    def _best_read_path(self, key):
+        optimized = self._optimized_path_for(key)
+        if optimized is not None:
+            try:
+                source = self._path_for(key)
+                if (optimized.is_file() and source is not None
+                        and optimized.stat().st_size >= 1000
+                        and optimized.stat().st_mtime >= source.stat().st_mtime):
+                    return optimized
+            except OSError:
+                pass
+        return self._path_for(key)
+
+    # ---------- scaled images ----------
 
     SOURCE_CACHE_LIMIT = 32
-    SCALED_CACHE_LIMIT = 768
+    SCALED_CACHE_LIMIT = 512
+    READY_SCALE_LIMIT = 64
 
     def pixmap(self, key):
-        """Return the decoded source image for ``key`` (small LRU cache).
-
-        Keeping the full-size source around means resizing a window does not
-        decode the JPEG again for every size; entries beyond the limit are
-        evicted least-recently-used instead of wiping the whole cache.
-        """
+        """Return the decoded source image for ``key`` (small LRU cache)."""
         if not key:
             return None
         cached = self._pixmaps.get(key)
@@ -197,7 +316,12 @@ class ArtworkService:
         path = self._path_for(key)
         if path is None or not path.is_file() or path.stat().st_size < 1000:
             return None
-        pixmap = QPixmap(str(path))
+        reader = QImageReader(str(path))
+        reader.setAutoTransform(True)
+        image = reader.read()
+        if image.isNull():
+            return None
+        pixmap = QPixmap.fromImage(image)
         if pixmap.isNull():
             return None
         self._pixmaps[key] = pixmap
@@ -205,13 +329,91 @@ class ArtworkService:
             self._pixmaps.popitem(last=False)
         return pixmap
 
-    def scaled(self, key, width, height, dpr=1.0):
-        """Return a smooth, cropped pixmap cached for the requested size.
+    @staticmethod
+    def _cover_image(image, pixel_w, pixel_h):
+        scaled = image.scaled(
+            pixel_w, pixel_h, Qt.KeepAspectRatioByExpanding,
+            Qt.SmoothTransformation)
+        if scaled.isNull():
+            return None
+        if scaled.width() > pixel_w or scaled.height() > pixel_h:
+            x = max(0, (scaled.width() - pixel_w) // 2)
+            y = max(0, (scaled.height() - pixel_h) // 2)
+            scaled = scaled.copy(x, y, pixel_w, pixel_h)
+        return scaled
 
-        ``width`` and ``height`` are device-independent (logical) pixels.
-        The pixmap is rendered at ``dpr`` times that size and tagged with its
-        device pixel ratio, so it maps 1:1 onto high-DPI displays instead of
-        being upscaled (and blurred) by Qt.
+    def _render_scaled_image(self, key, pixel_w, pixel_h):
+        """Decode and crop a card image; runs on the background worker."""
+        path = self._best_read_path(key)
+        if path is None or not path.is_file():
+            return None
+        reader = QImageReader(str(path))
+        reader.setAutoTransform(True)
+        size = reader.size()
+        if not size.isValid() or size.width() < 1 or size.height() < 1:
+            return None
+        factor = max(pixel_w / size.width(), pixel_h / size.height())
+        if factor < 1.0:
+            decode_w = min(size.width(),
+                           max(pixel_w, int(round(size.width() * factor))))
+            decode_h = min(size.height(),
+                           max(pixel_h, int(round(size.height() * factor))))
+            reader.setScaledSize(QSize(decode_w, decode_h))
+        image = reader.read()
+        if image.isNull():
+            return None
+        return self._cover_image(image, pixel_w, pixel_h)
+
+    def _queue_scale(self, key, cache_key, pixel_w, pixel_h):
+        """Ask the decode worker for a card image without blocking the UI."""
+        if not self._available(key):
+            return
+        with self._scale_lock:
+            if (cache_key in self._scale_pending
+                    or cache_key in self._scale_failed):
+                return
+            self._scale_pending.add(cache_key)
+        self._scale_queue.put((cache_key, key, pixel_w, pixel_h))
+
+    def _run_scales(self):
+        while True:
+            cache_key, key, pixel_w, pixel_h = self._scale_queue.get()
+            image = None
+            try:
+                image = self._render_scaled_image(key, pixel_w, pixel_h)
+            except Exception:  # noqa: BLE001
+                image = None
+            with self._scale_lock:
+                self._scale_pending.discard(cache_key)
+                if image is None or image.isNull():
+                    self._scale_failed.add(cache_key)
+                else:
+                    self._scale_ready[cache_key] = image
+                    self._scale_ready.move_to_end(cache_key)
+                    while len(self._scale_ready) > self.READY_SCALE_LIMIT:
+                        self._scale_ready.popitem(last=False)
+            if image is not None and not image.isNull():
+                try:
+                    self.notify(key)
+                except Exception:  # noqa: BLE001
+                    pass
+            self._scale_queue.task_done()
+
+    def _clear_scale_state(self, key):
+        with self._scale_lock:
+            self._scale_failed = {
+                item for item in self._scale_failed if item[0] != key}
+            self._scale_ready = OrderedDict(
+                (item, value) for item, value in self._scale_ready.items()
+                if item[0] != key)
+
+    def scaled(self, key, width, height, dpr=1.0):
+        """Return a smooth, cropped pixmap for the requested size.
+
+        Decoding and resizing happen on a background worker, so the first
+        paint of a poster grid never freezes the window. While a size is being
+        prepared the caller gets ``None`` (and draws its placeholder); when the
+        worker finishes it notifies the UI, which repaints from cache.
         """
         if not key or width < 1 or height < 1:
             return None
@@ -227,19 +429,21 @@ class ArtworkService:
         if cached is not None:
             self._scaled.move_to_end(cache_key)
             return cached
-        pixmap = self.pixmap(key)
-        if pixmap is None:
-            return None
-        scaled = pixmap.scaled(
-            pixel_w, pixel_h,
-            Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)
-        if scaled.isNull():
-            return None
-        scaled.setDevicePixelRatio(dpr)
-        self._scaled[cache_key] = scaled
-        while len(self._scaled) > self.SCALED_CACHE_LIMIT:
-            self._scaled.popitem(last=False)
-        return scaled
+        with self._scale_lock:
+            image = self._scale_ready.pop(cache_key, None)
+        if image is not None:
+            if image.isNull():
+                return None
+            pixmap = QPixmap.fromImage(image)
+            if pixmap.isNull():
+                return None
+            pixmap.setDevicePixelRatio(dpr)
+            self._scaled[cache_key] = pixmap
+            while len(self._scaled) > self.SCALED_CACHE_LIMIT:
+                self._scaled.popitem(last=False)
+            return pixmap
+        self._queue_scale(key, cache_key, pixel_w, pixel_h)
+        return None
 
     # ---------- requests ----------
 
@@ -297,6 +501,8 @@ class ArtworkService:
                     elif kind == "frame":
                         self._fetch_frame(payload, path)
                 if self._available(key):
+                    self._ensure_optimized(key)
+                    self._clear_scale_state(key)
                     self.notify(key)
             except Exception:  # noqa: BLE001
                 if kind == "movie":

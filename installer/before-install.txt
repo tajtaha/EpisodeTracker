@@ -1,0 +1,23 @@
+EpisodeTracker - please read before installing
+==============================================
+
+EpisodeTracker is ONLY for Windows 10/11 (64-bit) + PotPlayer.
+
+  * It is a companion tracker, NOT a video player. No player is bundled.
+  * TV episode tracking requires Daum PotPlayer (PotPlayerMini64.exe or
+    PotPlayerMini.exe) to be installed and used for playback.
+  * It does NOT support or track VLC, MPC-HC, MPC-BE, mpv, web browsers,
+    streaming services or any other player.
+  * The Movies page is a manual watchlist you tick off yourself. It is not
+    linked to PotPlayer playback.
+
+What setup does:
+  * Installs the app for your user account (no admin rights needed).
+  * Adds Start Menu and optional Desktop shortcuts.
+  * Optionally starts EpisodeTracker when you sign in to Windows.
+  * Never modifies, moves or deletes your video files.
+  * Uninstalling leaves your watch history, artwork cache and logs in the
+    data folder next to the app so an update or reinstall keeps them.
+
+The installer is unsigned, so Windows SmartScreen may show "Windows protected
+your PC" the first time. Choose More info > Run anyway.

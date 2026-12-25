@@ -20,7 +20,7 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
 APP_NAME = "EpisodeTracker"
-APP_VERSION = "1.0.0"
+APP_VERSION = "1.1.0"
 TITLE_ORDER = "COALESCE(season,0), COALESCE(episode,0), title COLLATE NOCASE"
 VIDEO_EXTENSIONS = {
     ".mkv", ".mp4", ".avi", ".mov", ".wmv", ".flv", ".webm",

@@ -498,16 +498,52 @@ class ValueAnimator(QObject):
         self._animation.stop()
 
 
+class _PageTransitionOverlay(QWidget):
+    """Paints a snapshot of the outgoing page while it fades and slides away.
+
+    A plain QPainter blend avoids QGraphicsOpacityEffect on a full-window
+    pixmap, which otherwise renders the whole page through an offscreen
+    effect surface on every animation frame.
+    """
+
+    def __init__(self, parent, snapshot, slide):
+        super().__init__(parent)
+        self._snapshot = snapshot
+        self._slide = int(slide)
+        self._progress = 0.0
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self.setGeometry(parent.rect())
+
+    def set_progress(self, value):
+        try:
+            progress = float(value)
+        except (TypeError, ValueError):
+            progress = 0.0
+        self._progress = max(0.0, min(1.0, progress))
+        self.update()
+
+    def paintEvent(self, event):
+        progress = max(0.0, min(1.0, self._progress))
+        opacity = 1.0 - progress
+        if opacity <= 0.004:
+            return
+        painter = QPainter(self)
+        painter.setOpacity(opacity)
+        dx = int(round(-self._slide * progress))
+        painter.drawPixmap(dx, 0, self._snapshot)
+
+
 class AnimatedStackedWidget(QStackedWidget):
     """QStackedWidget with a crisp cross-fade / micro-slide on page changes.
 
     The new page becomes current immediately (so tests and shortcuts see it at
-    once); a snapshot of the old page fades away above it for ~170 ms. The
+    once); a snapshot of the old page fades away above it for ~150 ms. The
     snapshot ignores mouse events, so the UI is interactive during the fade.
     """
 
-    DURATION = 170
-    SLIDE = 16
+    DURATION = 150
+    SLIDE = 12
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -569,34 +605,22 @@ class AnimatedStackedWidget(QStackedWidget):
             super().setCurrentWidget(widget)
             return
         super().setCurrentWidget(widget)
-        overlay = QLabel(self)
-        overlay.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
-        overlay.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
-        overlay.setPixmap(snapshot)
-        overlay.setGeometry(self.rect())
+        overlay = _PageTransitionOverlay(
+            self, snapshot, self.SLIDE if forward else -self.SLIDE)
         overlay.show()
         overlay.raise_()
-        effect = QGraphicsOpacityEffect(overlay)
-        effect.setOpacity(1.0)
-        overlay.setGraphicsEffect(effect)
-        group = QParallelAnimationGroup(overlay)
-        opacity = QPropertyAnimation(effect, b"opacity", group)
-        opacity.setDuration(self.DURATION)
-        opacity.setStartValue(1.0)
-        opacity.setEndValue(0.0)
-        opacity.setEasingCurve(QEasingCurve.Type.OutCubic)
-        slide = QPropertyAnimation(overlay, b"pos", group)
-        slide.setDuration(self.DURATION)
-        slide.setStartValue(QPoint(0, 0))
-        slide.setEndValue(QPoint(-self.SLIDE if forward else self.SLIDE, 0))
-        slide.setEasingCurve(QEasingCurve.Type.OutCubic)
-        group.addAnimation(opacity)
-        group.addAnimation(slide)
+        animation = QVariantAnimation(overlay)
+        animation.setDuration(self.DURATION)
+        animation.setStartValue(0.0)
+        animation.setEndValue(1.0)
+        animation.setEasingCurve(QEasingCurve.Type.OutCubic)
+        animation.valueChanged.connect(overlay.set_progress)
+        animation.finished.connect(
+            lambda o=overlay, g=animation: self._overlay_done(o, g))
         self._overlay = overlay
-        self._overlay_group = group
-        group.finished.connect(
-            lambda o=overlay, g=group: self._overlay_done(o, g))
-        group.start()
+        self._overlay_group = animation
+        animation.start()
+        animation.setCurrentTime(1)
 
     def resizeEvent(self, event):
         self._finish_overlay()
@@ -5519,6 +5543,8 @@ class EpisodeTracker(QMainWindow):
         self.refresh_visible()
         if not self.isVisible():
             self._pending_refresh = True
+        else:
+            self._schedule_page_prewarm(extra_delay=100)
 
     def showEvent(self, event):
         super().showEvent(event)
@@ -6069,6 +6095,63 @@ class EpisodeTracker(QMainWindow):
         self.stack.setCurrentWidget(self.dashboard_page)
         self.dashboard_scroll.verticalScrollBar().setValue(0)
 
+    PREWARM_DELAYS = (("library", 120), ("movies", 260), ("profile", 420))
+
+    def _schedule_page_prewarm(self, extra_delay=0):
+        """Build the other tabs while the Dashboard is idle.
+
+        Rebuilding Libraries, Movies or Profile takes 20-40 ms of widget work.
+        Doing it in the background after the window is shown and the startup
+        scan has settled means the first click on each tab only has to switch
+        pages instead of also building them, so navigation stays smooth.
+        """
+        generation = getattr(self, "_prewarm_generation", 0) + 1
+        self._prewarm_generation = generation
+        for target, delay in self.PREWARM_DELAYS:
+            QTimer.singleShot(
+                delay + extra_delay,
+                lambda name=target, gen=generation:
+                self._prewarm_page(name, gen))
+
+    def _prewarm_page(self, target, generation):
+        if generation != getattr(self, "_prewarm_generation", 0):
+            return
+        if getattr(self, "exiting", False) or not self.isVisible():
+            return
+        if getattr(self, "_scanning", False):
+            # The scan invalidates the page caches when it finishes; wait for
+            # that instead of building the pages twice.
+            QTimer.singleShot(
+                200, lambda name=target, gen=generation:
+                self._prewarm_page(name, gen))
+            return
+        overlay = getattr(self.stack, "_overlay", None)
+        if overlay is not None:
+            # Never compete with a page-transition animation; try again just
+            # after it should have finished.
+            QTimer.singleShot(
+                180, lambda name=target, gen=generation:
+                self._prewarm_page(name, gen))
+            return
+        if self.current_view == target:
+            return
+        page = None
+        if target == "library":
+            page = self.library_page
+            self.refresh_library()
+        elif target == "movies":
+            page = self.movies_page
+            self.refresh_movies()
+        elif target == "profile":
+            page = self.profile_page
+            self.refresh_profile()
+        if page is not None:
+            # Pay the first-show style/layout cost while the page is hidden.
+            page.ensurePolished()
+            layout = page.layout()
+            if layout is not None:
+                layout.activate()
+
     def show_window(self):
         if self.exiting:
             return
@@ -6079,6 +6162,7 @@ class EpisodeTracker(QMainWindow):
         self.raise_()
         self.activateWindow()
         self.refresh_visible(force=True)
+        self._schedule_page_prewarm()
 
     # ---------- monitor ----------
 

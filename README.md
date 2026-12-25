@@ -1,13 +1,24 @@
 # EpisodeTracker
 
-A Windows tray app that tracks TV episode progress while you watch in
-PotPlayer, plus a movie watchlist you can tick off as you go. Version 1.0.
+> **Windows 10/11 + PotPlayer only.** EpisodeTracker is a companion tracker,
+> not a video player. It can only track TV playback that happens in **Daum
+> PotPlayer** (`PotPlayerMini64.exe` or `PotPlayerMini.exe`). It does **not**
+> support VLC, MPC-HC/BE, mpv, browser players or streaming services, and it
+> cannot track playback in any other player. PotPlayer is not bundled. The
+> Movies page is a manual watchlist, not playback tracking.
 
-## Download and install (Windows)
+A Windows tray app that tracks TV episode progress while you watch in
+PotPlayer, plus a movie watchlist you can tick off as you go. Version 1.1.
+
+## Download and install (Windows 10/11 only)
+
+Before downloading, make sure you use **Windows 10 or 11 (64-bit)** and have
+**PotPlayer** installed for TV episode tracking. The installer shows the same
+requirement notice before installing.
 
 Grab the latest installer from **[GitHub Releases](https://github.com/tajtaha/EpisodeTracker/releases/latest)**:
 
-1. Download `EpisodeTracker-Setup-1.0.0.exe`.
+1. Download `EpisodeTracker-Setup-1.1.0.exe`.
 2. Run it and follow the wizard. No admin rights are needed; the app installs
    for your user account and creates Start Menu (and optional Desktop)
    shortcuts.
@@ -26,7 +37,10 @@ What the installer does:
   "Windows protected your PC" the first time. Choose **More info > Run anyway**.
 
 ## Requirements
-- Windows 10 or 11 (64-bit).
+- **Windows 10 or 11 (64-bit) only.**
+- **PotPlayer** (Daum PotPlayer) installed and used for TV playback. This is
+  required for tracking; no other player (VLC, MPC-HC/BE, mpv, browser,
+  streaming service) is supported. PotPlayer is not bundled with EpisodeTracker.
 - Python 3.10 or newer for running from source (developed and tested on
   Python 3.15) with PySide6 6.8 or newer.
 - `ffmpeg` on `PATH` is optional: it is only used to extract episode
@@ -72,7 +86,7 @@ wraps that folder into a single installer exe.
    ```powershell
    & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installer\EpisodeTracker.iss
    ```
-3. Upload `installer-out\EpisodeTracker-Setup-1.0.0.exe` to a GitHub Release.
+3. Upload `installer-out\EpisodeTracker-Setup-1.1.0.exe` to a GitHub Release.
    Share that single file with users. (You can also share the whole
    `dist\EpisodeTracker\` folder and run `EpisodeTracker.exe` from inside it.)
 
@@ -106,8 +120,8 @@ builds attach `EpisodeTracker-Setup-*.exe` to the matching GitHub Release.
 To cut a release from this repo:
 
 ```powershell
-git tag v1.0.0
-git push origin v1.0.0
+git tag v1.1.0
+git push origin v1.1.0
 ```
 
 ## Interface
@@ -122,9 +136,10 @@ The app uses a dark, ReelMark-inspired layout with bundled fonts and icons
 - **Libraries** — a searchable series list on the left and a detail panel on
   the right with season cards showing real stills. Select a season card (or
   open a series from the shelf) to see its episodes.
-- **Movies** — your 97-film watchlist as a poster grid with **All**,
-  **To watch** and **Watched** filters and instant search. Click a poster
-  (or press **Space** on a focused poster) to toggle watched.
+- **Movies** — your 97-film watchlist (a manual checklist, not tied to
+  playback) as a poster grid with **All**, **To watch** and **Watched** filters
+  and instant search. Click a poster (or press **Space** on a focused poster)
+  to toggle watched.
 - **Season page** — a compact hero that follows the selected episode (its
   still, watched / watching state and resume time) with **Play / Resume**,
   **Mark watched** and **Mark unwatched**, above the full episode list.
@@ -192,11 +207,16 @@ An unknown or missing value safely falls back to Crimson.
   Near-black or blank frames (for example a fade-in at the start of a file)
   are skipped in favour of a representative frame.
 - Everything is stored in the `artwork/` folder (`posters/`, `backdrops/`,
-  `frames/`, `movie_posters/`, `meta/`). In a packaged build that folder is
-  inside `data/`.
+  `frames/`, `movie_posters/`, `meta/`, and `optimized/`). In a packaged build
+  that folder is inside `data/`. The `optimized/` folder holds display-sized
+  copies of oversized cached posters/backdrops; originals are kept untouched,
+  and deleting `optimized/` lets the app rebuild it safely.
 - The first time a series, movie or episode is shown, artwork loads in the
-  background. Gradient placeholders appear until it is ready. Deleting the
-  artwork folder safely rebuilds the cache.
+  background. Poster and card images are decoded and cropped on a background
+  worker, and oversized source artwork is downscaled once into `optimized/`,
+  so first paint and page changes do not wait on multi-megapixel JPEGs.
+  Gradient placeholders appear until artwork is ready. Deleting the artwork
+  folder safely rebuilds the cache.
 - Without an internet connection, artwork falls back to the generated
   placeholders; local episode thumbnails still work.
 - Artwork sources: [TVmaze](https://www.tvmaze.com/) and
@@ -218,6 +238,14 @@ An unknown or missing value safely falls back to Crimson.
 
 ## Performance and reliability
 
+- Page changes paint a lightweight snapshot fade directly instead of running
+  the whole window through a graphics effect, and cached page transitions are
+  eased with short animations. Libraries, Movies and Profile are prebuilt in
+  the background shortly after the window appears so first visits do not
+  freeze the UI.
+- Poster and card artwork is decoded/cropped off the UI thread, and oversized
+  cached artwork (up to 2000x3000 originals) is automatically replaced on read
+  by a display-sized copy in `artwork/optimized/` without touching originals.
 - Database work is indexed and batched: library scans upsert files in chunks,
   and page refreshes are skipped when a cheap state fingerprint shows nothing
   changed (a typical cached dashboard refresh runs in under 1 ms).
@@ -242,10 +270,13 @@ read-only program files are in the app folder and writable data is in `data/`
 - `artwork/` — generated artwork cache (safe to delete).
 - `assets/fonts/` — bundled interface fonts and their license notes.
 - `EpisodeTracker.spec` — PyInstaller recipe for a standalone Windows build.
-- `installer/EpisodeTracker.iss` — Inno Setup recipe that creates the
-  download-and-run installer exe in `installer-out/`.
-- `.github/workflows/build-installer.yml` — GitHub Actions workflow that
-  builds the installer and attaches it to tagged releases.
+- `installer/EpisodeTracker.iss` and `installer/before-install.txt` — Inno
+  Setup recipe and the PotPlayer-only requirement notice shown by the setup
+  wizard; creates the download-and-run installer in `installer-out/`.
+- `.github/workflows/build-installer.yml` and `.github/RELEASE_NOTES.md` —
+  GitHub Actions workflow that builds the installer and attaches it to tagged
+  releases, with the release notes highlighting the Windows + PotPlayer-only
+  requirement.
 - `main.py` — legacy CustomTkinter version.
 
 ## Fonts and licenses
