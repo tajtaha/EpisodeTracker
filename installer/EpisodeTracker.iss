@@ -1,0 +1,68 @@
+; EpisodeTracker Windows installer recipe (Inno Setup 6)
+; Build after PyInstaller (dist\EpisodeTracker\ must exist):
+;   "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installer\EpisodeTracker.iss
+; Output: installer-out\EpisodeTracker-Setup-<version>.exe
+
+#define MyAppName "EpisodeTracker"
+#define MyAppVersion "1.0.0"
+#define MyAppPublisher "tajtaha"
+#define MyAppURL "https://github.com/tajtaha/EpisodeTracker"
+#define MyAppExeName "EpisodeTracker.exe"
+
+[Setup]
+AppId={{6BFB2FC1-2FB3-4CEA-B9D9-691E67F4889E}
+AppName={#MyAppName}
+AppVersion={#MyAppVersion}
+AppVerName={#MyAppName} {#MyAppVersion}
+AppPublisher={#MyAppPublisher}
+AppPublisherURL={#MyAppURL}
+AppSupportURL={#MyAppURL}/issues
+AppUpdatesURL={#MyAppURL}/releases
+VersionInfoVersion=1.0.0.0
+VersionInfoDescription={#MyAppName} setup
+VersionInfoProductName={#MyAppName}
+VersionInfoProductVersion={#MyAppVersion}
+DefaultDirName={autopf}\{#MyAppName}
+DefaultGroupName={#MyAppName}
+DisableProgramGroupPage=yes
+PrivilegesRequired=lowest
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
+MinVersion=10.0.17763
+OutputDir=..\installer-out
+OutputBaseFilename=EpisodeTracker-Setup-{#MyAppVersion}
+SetupIconFile=..\episodetracker.ico
+UninstallDisplayIcon={app}\{#MyAppExeName}
+UninstallDisplayName={#MyAppName}
+Compression=lzma2/max
+SolidCompression=yes
+WizardStyle=modern
+CloseApplications=force
+RestartApplications=no
+
+[Languages]
+Name: "english"; MessagesFile: "compiler:Default.isl"
+
+[Tasks]
+Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
+Name: "startup"; Description: "Start {#MyAppName} when I sign in to Windows"; GroupDescription: "Startup options:"; Flags: unchecked
+
+[Files]
+Source: "..\dist\EpisodeTracker\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+
+[Icons]
+Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"
+Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
+
+[Registry]
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "EpisodeTracker"; ValueData: """{app}\{#MyAppExeName}"" --background"; Flags: uninsdeletevalue; Tasks: startup
+
+[Run]
+Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
+
+[Code]
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  if CurUninstallStep = usUninstall then
+    RegDeleteValue(HKEY_CURRENT_USER, 'Software\Microsoft\Windows\CurrentVersion\Run', 'EpisodeTracker');
+end;

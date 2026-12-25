@@ -1,0 +1,22 @@
+__pycache__/
+*.py[cod]
+*.log
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+
+# Local runtime data and caches
+/logs/
+/artwork/
+
+# Build outputs
+/build/
+/dist/
+/installer-out/
+
+# Editors / environments
+.venv/
+.vscode/
+.idea/
+.pytest_cache/
