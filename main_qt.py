@@ -17,6 +17,7 @@ import subprocess
 import sys
 import threading
 import time
+import uuid
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
@@ -92,6 +93,7 @@ import core
 
 APP_NAME = core.APP_NAME
 APP_VERSION = core.APP_VERSION
+APP_USER_MODEL_ID = "EpisodeTracker"
 FROZEN = bool(getattr(sys, "frozen", False))
 SOURCE_DIR = Path(__file__).resolve().parent
 # Read-only resources (fonts, icon) ship inside the bundle; writable data
@@ -6332,6 +6334,147 @@ def install_exception_hooks():
     return logger
 
 
+class _ShellGuid(ctypes.Structure):
+    _fields_ = [
+        ("Data1", ctypes.c_ulong),
+        ("Data2", ctypes.c_ushort),
+        ("Data3", ctypes.c_ushort),
+        ("Data4", ctypes.c_ubyte * 8),
+    ]
+
+
+class _ShellPropertyKey(ctypes.Structure):
+    _fields_ = [("fmtid", _ShellGuid), ("pid", ctypes.c_ulong)]
+
+
+class _ShellPropVariant(ctypes.Structure):
+    _fields_ = [
+        ("vt", ctypes.c_ushort),
+        ("r1", ctypes.c_ushort),
+        ("r2", ctypes.c_ushort),
+        ("r3", ctypes.c_ushort),
+        ("pwszVal", ctypes.c_wchar_p),
+        ("pad", ctypes.c_void_p),
+    ]
+
+
+def _shell_guid(value):
+    return _ShellGuid.from_buffer_copy(uuid.UUID(value).bytes_le)
+
+
+def _com_call(ptr, index, argtypes=(), args=(), restype=ctypes.c_long):
+    vtable = ctypes.cast(ctypes.c_void_p(ptr), ctypes.POINTER(ctypes.c_void_p))[0]
+    method = ctypes.cast(ctypes.c_void_p(vtable), ctypes.POINTER(ctypes.c_void_p))[index]
+    prototype = ctypes.WINFUNCTYPE(restype, ctypes.c_void_p, *argtypes)
+    return prototype(method)(ctypes.c_void_p(ptr), *args)
+
+
+def _com_ok(hr, action):
+    if hr < 0:
+        raise OSError(f"{action} failed (0x{hr & 0xffffffff:08X})")
+    return hr
+
+
+def _write_shell_link(path, target, arguments, working_dir, icon_path):
+    """Create a Start Menu shortcut with the AppUserModelID Windows toasts need."""
+    ole32 = ctypes.windll.ole32
+    initialized = ole32.CoInitializeEx(None, 0x2)
+    link = ctypes.c_void_p()
+    try:
+        clsid = _shell_guid("{00021401-0000-0000-C000-000000000046}")
+        iid = _shell_guid("{000214F9-0000-0000-C000-000000000046}")
+        _com_ok(ole32.CoCreateInstance(
+            ctypes.byref(clsid), None, 1, ctypes.byref(iid), ctypes.byref(link)),
+            "CoCreateInstance(ShellLink)")
+        _com_ok(_com_call(link.value, 20, [ctypes.c_wchar_p], [str(target)]), "SetPath")
+        _com_ok(_com_call(link.value, 11, [ctypes.c_wchar_p], [arguments]), "SetArguments")
+        _com_ok(_com_call(link.value, 9, [ctypes.c_wchar_p], [str(working_dir)]), "SetWorkingDirectory")
+        _com_ok(_com_call(
+            link.value, 7, [ctypes.c_wchar_p],
+            ["EpisodeTracker - TV episode tracker for PotPlayer"]), "SetDescription")
+        _com_ok(_com_call(
+            link.value, 17, [ctypes.c_wchar_p, ctypes.c_int],
+            [str(icon_path), 0]), "SetIconLocation")
+
+        iid_props = _shell_guid("{886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99}")
+        props = ctypes.c_void_p()
+        _com_ok(_com_call(
+            link.value, 0, [ctypes.c_void_p, ctypes.c_void_p],
+            [ctypes.byref(iid_props), ctypes.byref(props)]), "QI(IPropertyStore)")
+        try:
+            pkey = _ShellPropertyKey(
+                _shell_guid("{9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3}"), 5)
+            prop = _ShellPropVariant()
+            prop.vt = 31  # VT_LPWSTR
+            prop.pwszVal = APP_USER_MODEL_ID
+            _com_ok(_com_call(
+                props.value, 6, [ctypes.c_void_p, ctypes.c_void_p],
+                [ctypes.byref(pkey), ctypes.byref(prop)]), "SetValue(AppUserModelID)")
+            _com_ok(_com_call(props.value, 7), "Commit")
+        finally:
+            _com_call(props.value, 2, [], [], ctypes.c_ulong)
+
+        iid_file = _shell_guid("{0000010b-0000-0000-C000-000000000046}")
+        persist = ctypes.c_void_p()
+        _com_ok(_com_call(
+            link.value, 0, [ctypes.c_void_p, ctypes.c_void_p],
+            [ctypes.byref(iid_file), ctypes.byref(persist)]), "QI(IPersistFile)")
+        try:
+            _com_ok(_com_call(
+                persist.value, 6, [ctypes.c_wchar_p, ctypes.c_int],
+                [str(path), 1]), "IPersistFile.Save")
+        finally:
+            _com_call(persist.value, 2, [], [], ctypes.c_ulong)
+    finally:
+        if link.value:
+            _com_call(link.value, 2, [], [], ctypes.c_ulong)
+        if initialized in (0, 1):
+            ole32.CoUninitialize()
+
+
+def ensure_notification_shortcut():
+    """Give Windows a Start Menu shortcut so toasts show the app icon and name."""
+    if os.name != "nt":
+        return None
+    appdata = os.environ.get("APPDATA")
+    if not appdata:
+        return None
+    common = (Path(os.environ.get("ProgramData", r"C:\ProgramData"))
+              / "Microsoft" / "Windows" / "Start Menu" / "Programs"
+              / f"{APP_NAME}.lnk")
+    user = (Path(appdata) / "Microsoft" / "Windows" / "Start Menu" / "Programs"
+            / f"{APP_NAME}.lnk")
+    if common.is_file():
+        return common
+    if user.is_file() and not FROZEN:
+        return user
+
+    if FROZEN:
+        target = Path(sys.executable).resolve()
+        arguments = ""
+        working_dir = target.parent
+        icon_path = ICON_PATH if ICON_PATH.is_file() else target
+    else:
+        script = Path(__file__).resolve()
+        runner = Path(sys.executable).resolve()
+        pythonw = runner.with_name("pythonw.exe")
+        if pythonw.is_file():
+            runner = pythonw
+        target = runner
+        arguments = f'"{script}"'
+        working_dir = script.parent
+        icon_path = ICON_PATH if ICON_PATH.is_file() else target
+
+    user.parent.mkdir(parents=True, exist_ok=True)
+    _write_shell_link(user, target, arguments, working_dir, icon_path)
+    try:
+        ctypes.windll.shell32.SHChangeNotify(
+            0x00000002, 0x0005, ctypes.c_wchar_p(str(user)), None)
+    except Exception:  # noqa: BLE001
+        pass
+    return user
+
+
 def main():
     if os.name != "nt":
         raise SystemExit("EpisodeTracker currently supports Windows only.")
@@ -6340,7 +6483,11 @@ def main():
         return 0
 
     try:
-        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("EpisodeTracker")
+        ensure_notification_shortcut()
+    except Exception:  # noqa: BLE001
+        logger.warning("Could not prepare the notification shortcut", exc_info=True)
+    try:
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(APP_USER_MODEL_ID)
     except Exception:  # noqa: BLE001
         pass
 

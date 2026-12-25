@@ -4,7 +4,7 @@
 ; Output: installer-out\EpisodeTracker-Setup-<version>.exe
 
 #define MyAppName "EpisodeTracker"
-#define MyAppVersion "1.1.0"
+#define MyAppVersion "1.1.1"
 #define MyAppPublisher "tajtaha"
 #define MyAppURL "https://github.com/tajtaha/EpisodeTracker"
 #define MyAppExeName "EpisodeTracker.exe"
@@ -19,7 +19,7 @@ AppPublisherURL={#MyAppURL}
 AppSupportURL={#MyAppURL}/issues
 AppUpdatesURL={#MyAppURL}/releases
 AppComments=Windows 10/11 (64-bit) + PotPlayer only. Companion tracker, not a media player; no other player is supported. The Movies page is a manual watchlist.
-VersionInfoVersion=1.1.0.0
+VersionInfoVersion=1.1.1.0
 VersionInfoDescription={#MyAppName} {#MyAppVersion} setup (Windows 10/11 + PotPlayer only)
 VersionInfoProductName={#MyAppName}
 VersionInfoProductVersion={#MyAppVersion}
@@ -53,8 +53,8 @@ Name: "startup"; Description: "Start {#MyAppName} when I sign in to Windows"; Gr
 Source: "..\dist\EpisodeTracker\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"
-Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
+Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "{app}\_internal\episodetracker.ico"; AppUserModelID: "EpisodeTracker"
+Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "{app}\_internal\episodetracker.ico"; AppUserModelID: "EpisodeTracker"; Tasks: desktopicon
 
 [Registry]
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "EpisodeTracker"; ValueData: """{app}\{#MyAppExeName}"" --background"; Flags: uninsdeletevalue; Tasks: startup

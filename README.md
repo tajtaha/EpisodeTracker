@@ -8,7 +8,7 @@
 > Movies page is a manual watchlist, not playback tracking.
 
 A Windows tray app that tracks TV episode progress while you watch in
-PotPlayer, plus a movie watchlist you can tick off as you go. Version 1.1.
+PotPlayer, plus a movie watchlist you can tick off as you go. Version 1.1.1.
 
 ## Download and install (Windows 10/11 only)
 
@@ -18,7 +18,7 @@ requirement notice before installing.
 
 Grab the latest installer from **[GitHub Releases](https://github.com/tajtaha/EpisodeTracker/releases/latest)**:
 
-1. Download `EpisodeTracker-Setup-1.1.0.exe`.
+1. Download `EpisodeTracker-Setup-1.1.1.exe`.
 2. Run it and follow the wizard. No admin rights are needed; the app installs
    for your user account and creates Start Menu (and optional Desktop)
    shortcuts.
@@ -86,7 +86,7 @@ wraps that folder into a single installer exe.
    ```powershell
    & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installer\EpisodeTracker.iss
    ```
-3. Upload `installer-out\EpisodeTracker-Setup-1.1.0.exe` to a GitHub Release.
+3. Upload `installer-out\EpisodeTracker-Setup-1.1.1.exe` to a GitHub Release.
    Share that single file with users. (You can also share the whole
    `dist\EpisodeTracker\` folder and run `EpisodeTracker.exe` from inside it.)
 
@@ -120,8 +120,8 @@ builds attach `EpisodeTracker-Setup-*.exe` to the matching GitHub Release.
 To cut a release from this repo:
 
 ```powershell
-git tag v1.1.0
-git push origin v1.1.0
+git tag v1.1.1
+git push origin v1.1.1
 ```
 
 ## Interface
@@ -188,7 +188,10 @@ An unknown or missing value safely falls back to Crimson.
 - When it starts automatically with Windows, it launches silently in the tray
   without showing a notification.
 - Closing the window shows a one-time tray notification; clicking that
-  notification (or the tray icon) reopens the window.
+  notification (or the tray icon) reopens the window. Notifications show the
+  EpisodeTracker icon next to the app name (the installer registers the Start
+  Menu shortcut with the app identity Windows needs; source and portable runs
+  create it on first launch).
 - Enable **Start with Windows** from the gear menu in the header to launch
   EpisodeTracker when you sign in. Disable that checkbox to remove it from
   Windows startup.
