@@ -9,7 +9,7 @@ watchlist and is not linked to PotPlayer playback.
 
 ## Download
 
-`EpisodeTracker-Setup-1.1.1.exe` (per-user install, no admin rights needed,
+`EpisodeTracker-Setup-1.1.2.exe` (per-user install, no admin rights needed,
 Windows 10/11 64-bit). The installer is unsigned, so SmartScreen may show
 "Windows protected your PC" - choose **More info > Run anyway**.
 
@@ -17,14 +17,21 @@ Setup never modifies, moves or deletes your video files. Uninstalling keeps
 your watch history, artwork cache and logs in the `data\` folder next to the
 app, so updating or reinstalling preserves progress.
 
-## What's new in 1.1.1
+## What's new in 1.1.2
 
-- **Notification icon fixed** - Windows notifications now show the
-  EpisodeTracker app icon next to the app name in the notification header.
-  The installer registers the Start Menu and Desktop shortcuts with the app's
-  AppUserModelID and icon, and the app repairs/creates that shortcut on
-  startup so existing installs, portable builds and source runs also get the
-  icon.
+- **Start with Windows preserved** - the uninstaller now removes only the
+  startup entry that belongs to the installed copy it is uninstalling. It no
+  longer deletes a startup entry pointing at another copy (such as running from
+  source or a portable folder), which could stop EpisodeTracker from launching
+  at sign-in.
+
+## Also included from 1.1.1
+
+- **Notification icon fixed** - Windows notifications show the EpisodeTracker
+  app icon next to the app name in the notification header. The installer
+  registers the Start Menu and Desktop shortcuts with the app's AppUserModelID
+  and icon, and the app repairs/creates that shortcut on startup so existing
+  installs, portable builds and source runs also get the icon.
 
 ## Also included from 1.1.0
 

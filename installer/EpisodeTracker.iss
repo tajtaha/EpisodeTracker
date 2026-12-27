@@ -4,7 +4,7 @@
 ; Output: installer-out\EpisodeTracker-Setup-<version>.exe
 
 #define MyAppName "EpisodeTracker"
-#define MyAppVersion "1.1.1"
+#define MyAppVersion "1.1.2"
 #define MyAppPublisher "tajtaha"
 #define MyAppURL "https://github.com/tajtaha/EpisodeTracker"
 #define MyAppExeName "EpisodeTracker.exe"
@@ -19,7 +19,7 @@ AppPublisherURL={#MyAppURL}
 AppSupportURL={#MyAppURL}/issues
 AppUpdatesURL={#MyAppURL}/releases
 AppComments=Windows 10/11 (64-bit) + PotPlayer only. Companion tracker, not a media player; no other player is supported. The Movies page is a manual watchlist.
-VersionInfoVersion=1.1.1.0
+VersionInfoVersion=1.1.2.0
 VersionInfoDescription={#MyAppName} {#MyAppVersion} setup (Windows 10/11 + PotPlayer only)
 VersionInfoProductName={#MyAppName}
 VersionInfoProductVersion={#MyAppVersion}
@@ -64,7 +64,20 @@ Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChang
 
 [Code]
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  command: string;
+  appDir: string;
 begin
   if CurUninstallStep = usUninstall then
-    RegDeleteValue(HKEY_CURRENT_USER, 'Software\Microsoft\Windows\CurrentVersion\Run', 'EpisodeTracker');
+  begin
+    if RegQueryStringValue(HKEY_CURRENT_USER,
+      'Software\Microsoft\Windows\CurrentVersion\Run',
+      'EpisodeTracker', command) then
+    begin
+      appDir := ExpandConstant('{app}');
+      if Pos(LowerCase(appDir), LowerCase(command)) > 0 then
+        RegDeleteValue(HKEY_CURRENT_USER,
+          'Software\Microsoft\Windows\CurrentVersion\Run', 'EpisodeTracker');
+    end;
+  end;
 end;
